@@ -80,18 +80,23 @@ final class MemoryFirestoreTransport
         if (str_ends_with($url, ':runQuery')) {
             if ($this->beforeQuery !== null) { $hook = $this->beforeQuery; $this->beforeQuery = null; $hook($this); }
             $query = $body['structuredQuery']; $collection = $query['from'][0]['collectionId'];
-            $clauses = isset($query['where']['compositeFilter']) ? $query['where']['compositeFilter']['filters'] : [$query['where']];
+            $clauses = $query['where']['compositeFilter']['filters'] ?? (isset($query['where']) ? [$query['where']] : []);
             $rows = [];
             foreach ($this->records as $path => $record) {
                 if (!str_starts_with($path, "$collection/") || count(explode('/', $path)) !== 2) continue;
                 foreach ($clauses as $clause) {
                     $f = $clause['fieldFilter'];
-                    if (($record['data'][$f['field']['fieldPath']] ?? null) != Value::decode($f['value'])) continue 2;
+                    $value = $record['data'];
+                    foreach (explode('.', $f['field']['fieldPath']) as $part) {
+                        if (!is_array($value) || !array_key_exists($part, $value)) continue 3;
+                        $value = $value[$part];
+                    }
+                    if ($value != Value::decode($f['value'])) continue 2;
                 }
                 $rows[] = ['path' => $path] + $record;
             }
             $compare = static function (array $a, array $b) use ($query): int {
-                foreach ($query['orderBy'] as $sort) {
+                foreach ($query['orderBy'] ?? [] as $sort) {
                     $field = $sort['field']['fieldPath'];
                     $left = $field === '__name__' ? $a['path'] : $a['data'][$field];
                     $right = $field === '__name__' ? $b['path'] : $b['data'][$field];
@@ -105,9 +110,10 @@ final class MemoryFirestoreTransport
                 $values = $query['startAt']['values'];
                 $last = end($values); $after = ['path' => $this->path($last['referenceValue']), 'data' => []];
                 if (count($values) > 1) $after['data'][$query['orderBy'][0]['field']['fieldPath']] = Value::decode($values[0]);
-                $rows = array_values(array_filter($rows, static fn ($row): bool => $compare($row, $after) > 0));
+                $before = $query['startAt']['before'] ?? false;
+                $rows = array_values(array_filter($rows, static fn ($row): bool => $compare($row, $after) >= ($before ? 0 : 1)));
             }
-            return self::response(200, array_map(fn ($row): array => ['document' => $this->document($row['path'], $row)], array_slice($rows, 0, $query['limit'])));
+            return self::response(200, array_map(fn ($row): array => ['document' => $this->document($row['path'], $row)], array_slice($rows, 0, $query['limit'] ?? null)));
         }
         $urlPath = parse_url($url, PHP_URL_PATH);
         $offset = strpos($urlPath, '/documents/') + strlen('/documents/');

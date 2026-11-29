@@ -27,8 +27,10 @@ final class InactivityReminderService
     /** Tope por ejecución; el resto se atiende en la siguiente. */
     public const MAX_USERS = 200;
     public const MAX_CREATED = 50;
+    private const CURSOR_ID = 'cron-inactividad';
+    private const CURSOR_PATH = 'system/' . self::CURSOR_ID;
 
-    public function __construct(private readonly ReminderStore $db)
+    public function __construct(private readonly InactivityReminderStore $db)
     {
     }
 
@@ -38,14 +40,19 @@ final class InactivityReminderService
         $now = $clock ?? new DateTimeImmutable('now');
         $stats = ['usuarios' => 0, 'mascotas' => 0, 'creados' => 0, 'completados' => 0, 'omitidos' => 0];
 
-        $users = $this->db->queryDocuments(
-            'users',
-            ['preferencias.inactividad.habilitada' => true],
-            null,
-            self::MAX_USERS,
-        );
+        $state = $this->db->getDocumentVersioned(self::CURSOR_PATH);
+        $savedId = $state['data']['ultimoUsuarioId'] ?? null;
+        $afterId = is_string($savedId) && $savedId !== '' ? $savedId : null;
+        $filters = ['preferencias.inactividad.habilitada' => true];
+        $users = $this->db->queryDocuments('users', $filters, '__name__ asc', self::MAX_USERS, $afterId);
+        if ($users === [] && $afterId !== null) {
+            $afterId = null;
+            $users = $this->db->queryDocuments('users', $filters, '__name__ asc', self::MAX_USERS);
+        }
 
+        $lastProcessedId = $afterId;
         foreach ($users as $user) {
+            if ($stats['creados'] >= self::MAX_CREATED) break;
             $uid = $user['id'];
             $profile = $user['data'];
             $prefs = PrivacyService::preferences($profile);
@@ -53,17 +60,18 @@ final class InactivityReminderService
                 || $prefs['inactividad']['habilitada'] !== true
                 || $prefs['recordatoriosCuidados'] !== true) {
                 $stats['omitidos']++;
+                $lastProcessedId = $uid;
                 continue;
             }
             $stats['usuarios']++;
             $intervalSeconds = $prefs['inactividad']['intervaloHoras'] * 3600;
 
             foreach ($this->db->queryDocuments('mascotas', ['userId' => $uid]) as $pet) {
-                $stats['mascotas']++;
                 if ($stats['creados'] >= self::MAX_CREATED) {
-                    $stats['omitidos']++;
-                    continue;
+                    // Reanudar este usuario si quedaron mascotas pendientes.
+                    break 2;
                 }
+                $stats['mascotas']++;
                 $this->handlePet(
                     $uid,
                     $pet['id'],
@@ -75,6 +83,23 @@ final class InactivityReminderService
                     $stats,
                     (string) $prefs['idioma'],
                 );
+            }
+            $lastProcessedId = $uid;
+        }
+        if ($users !== [] && count($users) < self::MAX_USERS && $lastProcessedId === $users[array_key_last($users)]['id']) {
+            $lastProcessedId = null;
+        }
+        if (!$dryRun && $lastProcessedId !== $savedId) {
+            $data = ['ultimoUsuarioId' => $lastProcessedId, 'actualizadoEn' => $now];
+            try {
+                if ($state === null) {
+                    $this->db->createDocument('system', $data, self::CURSOR_ID);
+                } else {
+                    $this->db->patchDocument(self::CURSOR_PATH, $data, $state['updateTime']);
+                }
+            } catch (HttpException $e) {
+                // Otra ejecución ya guardó el progreso desde esta versión.
+                if ($e->status() !== 409) throw $e;
             }
         }
         return $stats;

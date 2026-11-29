@@ -7,7 +7,7 @@ require __DIR__ . '/support/MemoryFirestoreTransport.php';
 use PawLife\Firestore\FirestoreClient;
 use PawLife\Http\HttpException;
 use PawLife\Notifications\InactivityReminderService;
-use PawLife\Notifications\ReminderStore;
+use PawLife\Notifications\InactivityReminderStore;
 use PawLife\Privacy\PrivacyService;
 
 function ok(bool $condition, string $message): void
@@ -22,7 +22,7 @@ function bad(callable $action, int $status): void
 }
 
 /** Almacén en memoria con filtros de igualdad (incluye rutas con puntos), orden y límite. */
-final class InactivityStore implements ReminderStore
+final class InactivityStore implements InactivityReminderStore
 {
     /** @var array<string, array<string, mixed>> */
     public array $documents = [];
@@ -39,7 +39,7 @@ final class InactivityStore implements ReminderStore
         return $data;
     }
 
-    public function queryDocuments(string $collection, array $filters, ?string $orderBy = null, ?int $limit = null): array
+    public function queryDocuments(string $collection, array $filters, ?string $orderBy = null, ?int $limit = null, ?string $afterId = null): array
     {
         $rows = [];
         foreach ($this->documents as $path => $data) {
@@ -51,7 +51,12 @@ final class InactivityStore implements ReminderStore
         }
         if ($orderBy !== null) {
             [$field, $dir] = array_pad(explode(' ', $orderBy), 2, 'asc');
-            usort($rows, static fn ($a, $b) => ($a['data'][$field] <=> $b['data'][$field]) * ($dir === 'desc' ? -1 : 1));
+            usort($rows, static fn ($a, $b) => ($field === '__name__'
+                ? strcmp($a['id'], $b['id'])
+                : $a['data'][$field] <=> $b['data'][$field]) * ($dir === 'desc' ? -1 : 1));
+        }
+        if ($afterId !== null) {
+            $rows = array_values(array_filter($rows, static fn ($row) => strcmp($row['id'], $afterId) > 0));
         }
         $rows = array_slice($rows, 0, $limit ?? PHP_INT_MAX);
         if ($collection === 'paseos' && $this->afterFirstWalkQuery !== null) {
@@ -80,7 +85,7 @@ final class InactivityStore implements ReminderStore
         $path = $collectionPath . '/' . $documentId;
         if (isset($this->documents[$path])) throw new HttpException(409, 'duplicado');
         $this->documents[$path] = $data;
-        $this->creates++;
+        if ($collectionPath === 'recordatorios') $this->creates++;
         return ['id' => (string) $documentId, 'data' => $data];
     }
 
@@ -185,6 +190,50 @@ ok($s->creates === 0, 'sin mascota no hay aviso');
 $s = new InactivityStore(); seed($s, $on, $t0);
 $r = (new InactivityReminderService($s))->run($t0->modify('+100 hours'), dryRun: true);
 ok($r['creados'] === 1 && $s->creates === 0, 'dryRun cuenta pero no escribe');
+
+// Con 250 usuarios, el tope de 50 avisos requiere cinco ejecuciones.
+$memory = new MemoryFirestoreTransport();
+$due = $t0->modify('+48 hours');
+for ($i = 1; $i <= 250; $i++) {
+    $uid = sprintf('user-%03d', $i);
+    $memory->put('users/' . $uid, ['preferencias' => $on]);
+    $memory->put('mascotas/' . $uid, ['userId' => $uid, 'nombre' => 'Luna']);
+    $memory->put('paseos/' . $uid, ['userId' => $uid, 'mascotaId' => $uid, 'fechaInicio' => $t0, 'fechaFin' => $t0]);
+}
+for ($i = 1; $i <= 5; $i++) {
+    $svc = new InactivityReminderService(new FirestoreClient('test-project', null, $memory));
+    $r = $svc->run($due);
+    ok($r['usuarios'] <= 200 && $r['creados'] <= 50, 'el cron debe respetar ambos topes');
+    if ($i === 1) {
+        $before = $memory->records;
+        $r = $svc->run($due, dryRun: true);
+        ok($r['creados'] === 50 && $memory->records === $before, 'dryRun usa el cursor sin escribir');
+    }
+}
+$reminders = array_filter(array_column($memory->records, 'data'), static fn ($data) => ($data['tipo'] ?? null) === 'inactividad');
+$counts = array_count_values(array_column($reminders, 'userId'));
+ok(count($counts) === 250 && max($counts) === 1, 'los 250 usuarios deben recibir un aviso cada uno; recibieron ' . count($counts));
+$memory->beforeQuery = static function (MemoryFirestoreTransport $transport): void {
+    $transport->put('system/cron-inactividad', ['ultimoUsuarioId' => 'user-250']);
+};
+$r = $svc->run($due);
+ok($r['usuarios'] === 200 && $r['creados'] === 0, 'al volver al principio respeta el tope y no duplica avisos');
+ok($memory->records['system/cron-inactividad']['data']['ultimoUsuarioId'] === 'user-250', 'el cron no pisa un cursor concurrente');
+$r = $svc->run($due);
+ok($r['usuarios'] === 200 && $r['creados'] === 0, 'un cursor al final vuelve al inicio en la misma ejecucion');
+
+// Si el tope se alcanza a mitad de un usuario, el siguiente cron debe retomarlo.
+$s = new InactivityStore();
+seed($s, $on, $t0);
+$prefs = $on;
+$prefs['inactividad']['incluirSinPaseos'] = true;
+$s->documents['users/zoe'] = ['preferencias' => $prefs];
+for ($i = 1; $i <= 50; $i++) {
+    $s->documents['mascotas/zoe-' . $i] = ['userId' => 'zoe', 'creadoEn' => $t0];
+}
+$svc = new InactivityReminderService($s);
+ok($svc->run($due)['creados'] === 50, 'se limita la primera tanda');
+ok($svc->run($due)['creados'] === 1 && count($s->reminders()) === 51, 'se retoma la mascota pendiente');
 
 // Preferencias vía PrivacyService.
 $memory = new MemoryFirestoreTransport();

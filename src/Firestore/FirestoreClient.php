@@ -6,7 +6,7 @@ namespace PawLife\Firestore;
 
 use PawLife\Auth\ServiceAccount;
 use PawLife\Http\HttpException;
-use PawLife\Notifications\ReminderStore;
+use PawLife\Notifications\InactivityReminderStore;
 use PawLife\Support\Env;
 use PawLife\Support\HttpClient;
 use PawLife\Support\Json;
@@ -24,7 +24,7 @@ use PawLife\Support\Json;
  * reglas sino de que cada consulta de colecciones raíz filtra por userId,
  * obtenido del ID token verificado (ver Auth\FirebaseTokenVerifier).
  */
-final class FirestoreClient implements \PawLife\Notifications\GlobalNotificationStore, AtomicStore
+final class FirestoreClient implements \PawLife\Notifications\GlobalNotificationStore, InactivityReminderStore, AtomicStore
 {
     private const BASE = 'https://firestore.googleapis.com/v1';
 
@@ -252,7 +252,7 @@ final class FirestoreClient implements \PawLife\Notifications\GlobalNotification
      * @param array<string, mixed> $filters
      * @return list<array{id: string, data: array<string, mixed>}>
      */
-    public function queryDocuments(string $collection, array $filters, ?string $orderBy = null, ?int $limit = null): array
+    public function queryDocuments(string $collection, array $filters, ?string $orderBy = null, ?int $limit = null, ?string $afterId = null): array
     {
         $fieldFilters = [];
         foreach ($filters as $field => $value) {
@@ -280,6 +280,15 @@ final class FirestoreClient implements \PawLife\Notifications\GlobalNotification
         }
         if ($limit !== null) {
             $query['limit'] = max(1, min(3000, $limit));
+        }
+        if ($afterId !== null) {
+            if (($query['orderBy'][0]['field']['fieldPath'] ?? null) !== '__name__') {
+                throw new \InvalidArgumentException('El cursor por ID requiere ordenar por __name__.');
+            }
+            $query['startAt'] = [
+                'values' => [['referenceValue' => AtomicWrite::name($this->projectId, $collection . '/' . $afterId)]],
+                'before' => false,
+            ];
         }
 
         $url = self::BASE . '/projects/' . rawurlencode($this->projectId)

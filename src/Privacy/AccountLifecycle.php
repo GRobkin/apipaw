@@ -32,7 +32,7 @@ final class AccountLifecycle
             } elseif (in_array($parts[0], self::OWNED, true)) {
                 $uid = $old['data']['userId'] ?? $data['userId'] ?? null;
                 if (isset($data['userId']) && $data['userId'] !== $uid) throw HttpException::forbidden('No se puede cambiar el propietario.');
-            } elseif ($path === 'system/push-dispatch') {
+            } elseif (in_array($path, ['system/push-dispatch', 'system/cron-inactividad'], true)) {
                 continue;
             } elseif ($parts[0] === 'system') {
                 $uid = $old['data']['userId'] ?? $data['userId'] ?? null;

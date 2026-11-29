@@ -13,6 +13,6 @@ Estado: implementado y probado con un almacén en memoria (`tests/inactivity_tes
 ## Límites y decisiones pendientes
 - Intervalo permitido 12–720 h (límite técnico); el valor por defecto de 72 h es solo sugerencia de la interfaz. Decisión de producto pendiente. No hay horas de descanso.
 - El mensaje se genera en español: el servidor no conoce el idioma elegido en la app. Mejora pendiente: guardar el idioma como preferencia.
-- Tope por ejecución: 200 usuarios y 50 avisos; sin paginación entre ejecuciones (si hubiera más, se atienden en las siguientes en el mismo orden, lo que podría dejar fuera a algunos).
+- Tope por ejecución: 200 usuarios y 50 avisos. El cursor en `system/cron-inactividad` retoma el recorrido por ID y vuelve al inicio al agotar los usuarios.
 - Consultas que dependen de índices: `paseos` (userId, mascotaId, fechaInicio desc) debería ser el mismo compuesto del historial; confirmar en producción. `users` por `preferencias.inactividad.habilitada` usa índice de campo único.
 - Falta desplegar API y Worker (`wrangler deploy`) para que el cron la llame.
