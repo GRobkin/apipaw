@@ -88,7 +88,12 @@ final class ResourceController
             $documents,
         );
 
-        return Response::ok(['items' => $items, 'total' => count($items)]);
+        $total = count($items);
+        return Response::ok([
+            'items' => $items,
+            'total' => $total,
+            'truncado' => $limit === null && $total === $numericLimit,
+        ]);
     }
 
     /** @param array<string, string> $params */

@@ -79,4 +79,8 @@ $code = httpStatus(fn () => (new ResourceController(Catalog::pesos(), $client, s
     ->index(req('GET', ['limit' => '3001']), [], new AuthenticatedUser('a')));
 check($code === 400, 'Un limite mayor al maximo debe rechazarse');
 
+$list = (new ResourceController(Catalog::pesos(), $client, static fn (): string => 'pesos', scope: $scope))
+    ->index(req('GET'), [], new AuthenticatedUser('a'));
+check(($list->payload['truncado'] ?? null) === false, 'Un listado chico sin limit debe devolver truncado false');
+
 echo "codex_review_fixes_test OK\n";
