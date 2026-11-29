@@ -424,10 +424,26 @@ final class FirestoreClient implements \PawLife\Notifications\GlobalNotification
         return ['id' => self::idFromName($documentPath), 'data' => array_merge($existing['data'], $data)];
     }
 
-    public function deleteDocument(string $documentPath): void
+    /**
+     * Borra con precondicion de version. Con $expectedUpdateTime se usa la version
+     * que ya se leyo (y se autorizo); si el documento cambio entre medio, 409.
+     * Con $mustMatch se relee y solo se borra si esos campos siguen iguales
+     * (evita borrar un documento que otra cuenta recreo con el mismo id).
+     *
+     * @param array<string, mixed> $mustMatch
+     */
+    public function deleteDocument(string $documentPath, ?string $expectedUpdateTime = null, array $mustMatch = []): void
     {
+        if ($expectedUpdateTime !== null) {
+            $this->commit([['type' => 'delete', 'path' => $documentPath, 'updateTime' => $expectedUpdateTime]]);
+            return;
+        }
         $existing = $this->getDocumentVersioned($documentPath);
-        if ($existing !== null) $this->commit([['type' => 'delete', 'path' => $documentPath, 'updateTime' => $existing['updateTime']]]);
+        if ($existing === null) return;
+        foreach ($mustMatch as $field => $expected) {
+            if (($existing['data'][$field] ?? null) !== $expected) return;
+        }
+        $this->commit([['type' => 'delete', 'path' => $documentPath, 'updateTime' => $existing['updateTime']]]);
     }
 
     /**

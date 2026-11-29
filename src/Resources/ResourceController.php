@@ -54,7 +54,8 @@ final class ResourceController
         if ($limit !== null && (!ctype_digit($limit) || (int) $limit < 1 || (int) $limit > 3000)) {
             throw HttpException::badRequest('El límite debe estar entre 1 y 3000.');
         }
-        $numericLimit = $limit === null ? null : (int) $limit;
+        // Sin limit explicito se aplica el maximo: ningun listado queda sin tope.
+        $numericLimit = $limit === null ? 3000 : (int) $limit;
         $filters = $this->scope === null ? [] : ($this->scope)($user, $params);
         if ($request->queryParam('pageSize') !== null) {
             $size = $request->queryParam('pageSize');
@@ -98,7 +99,7 @@ final class ResourceController
 
         $data = $this->firestore->getDocument($path);
         if ($data === null) {
-            throw HttpException::notFound("No existe {$this->schema->name} con id $id.");
+            throw $this->notFound();
         }
         $this->assertOwned($data, $user, $params);
 
@@ -164,7 +165,7 @@ final class ResourceController
 
         $versioned = $this->firestore->getDocumentVersioned($path);
         if ($versioned === null) {
-            throw HttpException::notFound("No existe {$this->schema->name} con id $id.");
+            throw $this->notFound();
         }
         $existing = $versioned['data'];
         $this->assertOwned($existing, $user, $params);
@@ -189,11 +190,12 @@ final class ResourceController
         $collection = $this->resolveCollection($user, $params);
         $path = $collection . '/' . $id;
 
-        $existing = $this->firestore->getDocument($path);
-        if ($existing === null) {
+        $versioned = $this->firestore->getDocumentVersioned($path);
+        // Inexistente y ajeno responden igual (204): no se revela si el id es de otra cuenta.
+        if ($versioned === null || !$this->isOwned($versioned['data'], $user, $params)) {
             return Response::noContent();
         }
-        $this->assertOwned($existing, $user, $params);
+        $owner = $this->scope === null ? [] : ($this->scope)($user, $params);
 
         foreach ($this->subcollections as $subcollection) {
             $this->firestore->deleteCollection("$path/$subcollection");
@@ -209,12 +211,14 @@ final class ResourceController
                             continue 2;
                         }
                     }
-                    $this->firestore->deleteDocument($relatedCollection . '/' . $document['id']);
+                    // Se relee y solo se borra si sigue siendo de este usuario y de este recurso.
+                    $this->firestore->deleteDocument($relatedCollection . '/' . $document['id'], null, $filters);
                 }
             }
         }
 
-        $this->firestore->deleteDocument($path);
+        // Se borra exactamente la version que se autorizo; si cambio, 409.
+        $this->firestore->deleteDocument($path, $versioned['updateTime'] !== '' ? $versioned['updateTime'] : null, $owner);
 
         return Response::noContent();
     }
@@ -237,14 +241,29 @@ final class ResourceController
     /** @param array<string, mixed> $data @param array<string, string> $params */
     private function assertOwned(array $data, AuthenticatedUser $user, array $params): void
     {
+        if (!$this->isOwned($data, $user, $params)) {
+            throw $this->notFound();
+        }
+    }
+
+    /** @param array<string, mixed> $data @param array<string, string> $params */
+    private function isOwned(array $data, AuthenticatedUser $user, array $params): bool
+    {
         if ($this->scope === null) {
-            return;
+            return true;
         }
         foreach (($this->scope)($user, $params) as $field => $expected) {
             if (($data[$field] ?? null) !== $expected) {
-                throw HttpException::notFound("No existe {$this->schema->name}.");
+                return false;
             }
         }
+        return true;
+    }
+
+    /** Mismo mensaje para inexistente y ajeno: no se revela si el id existe en otra cuenta. */
+    private function notFound(): HttpException
+    {
+        return HttpException::notFound("No existe {$this->schema->name}.");
     }
 
     /** @param array<string, string> $params */

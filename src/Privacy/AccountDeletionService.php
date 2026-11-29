@@ -130,7 +130,7 @@ final class AccountDeletionService
         if ($job['fase'] === 'legacy') return [['fase' => 'roles'], []];
         if ($job['fase'] === 'roles') {
             $ops = [];
-            foreach (['configuracion/panel-notificaciones' => 'administradores', 'configuracion/privacidad' => 'responsables'] as $path => $field) {
+            foreach (['configuracion/panel-notificaciones' => 'administradores', 'configuracion/privacidad' => 'responsables', 'configuracion/premium' => 'administradores'] as $path => $field) {
                 $record = $this->db->getDocumentVersioned($path);
                 if ($record !== null && in_array($uid, $record['data'][$field] ?? [], true)) $ops[] = ['type' => 'patch', 'path' => $path, 'updateTime' => $record['updateTime'],
                     'data' => [$field => array_values(array_filter($record['data'][$field], static fn ($v): bool => $v !== $uid))]];

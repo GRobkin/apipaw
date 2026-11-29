@@ -134,7 +134,13 @@ final class FirebaseTokenVerifier
         $certificates = Cache::get('firebase-certs');
 
         if (!is_array($certificates) || !isset($certificates[$kid])) {
+            // Un kid desconocido con el cache vigente no dispara otra descarga hasta
+            // pasado un minuto: evita que tokens inventados fuercen pedidos a Google.
+            if (is_array($certificates) && Cache::get('firebase-certs-refreshed') === true) {
+                throw HttpException::unauthorized('El token usa un certificado desconocido.');
+            }
             $certificates = $this->fetchCertificates();
+            Cache::put('firebase-certs-refreshed', true, 60);
         }
 
         if (!isset($certificates[$kid]) || !is_string($certificates[$kid])) {
