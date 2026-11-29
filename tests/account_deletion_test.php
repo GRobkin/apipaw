@@ -36,6 +36,7 @@ function delFixture(): array {
     $memory->put('users/a/mascotas/old/pesos/p1', ['valorKg' => 3]);
     $memory->put('users/a/recordatorios/r1', ['titulo' => 'Antiguo']);
     $memory->put('configuracion/panel-notificaciones', ['administradores' => ['a', 'x']]);
+    $memory->put('configuracion/premium', ['administradores' => ['a', 'x'], 'duracionMaximaDias' => 30]);
     $memory->put('notificaciones/n-ajena', ['userId' => 'x', 'administradorId' => 'a', 'titulo' => 'Aviso']);
     return [$memory, new FirestoreClient('test-project', null, $memory)];
 }
@@ -88,6 +89,7 @@ foreach (['users/b', 'mascotas/pet-b', 'pesos/w-b', 'vacunas/v-b', 'dispositivos
 }
 delCheck(delExists($memory, ReminderRateLimiter::documentPath('b')), 'Se borro la cuota de B');
 delCheck($memory->records['configuracion/panel-notificaciones']['data']['administradores'] === ['x'], 'No se retiro el rol de A');
+delCheck($memory->records['configuracion/premium']['data']['administradores'] === ['x'], 'No se retiro el rol Premium de A');
 delCheck(array_key_exists('administradorId', $memory->records['notificaciones/n-ajena']['data'])
     && $memory->records['notificaciones/n-ajena']['data']['administradorId'] === null, 'No se anonimizo el historial ajeno');
 delCheck(($memory->records['notificaciones/n-ajena']['data']['userId'] ?? null) === 'x', 'Se toco un registro de otra cuenta');

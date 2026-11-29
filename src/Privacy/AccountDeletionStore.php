@@ -38,8 +38,9 @@ final class AccountDeletionStore
                 if (count($parts) === 2 && $type === 'patch' && ($data['estadoCuenta'] ?? null) === 'eliminando'
                     && array_diff(array_keys($data), ['estadoCuenta', 'actualizadoEn']) === []) continue;
             }
-            if ($path === 'configuracion/panel-notificaciones' || $path === 'configuracion/privacidad') {
-                $field = $path === 'configuracion/panel-notificaciones' ? 'administradores' : 'responsables';
+            $roleFields = ['configuracion/panel-notificaciones' => 'administradores', 'configuracion/privacidad' => 'responsables', 'configuracion/premium' => 'administradores'];
+            if (isset($roleFields[$path])) {
+                $field = $roleFields[$path];
                 $before = $existing['data'][$field] ?? [];
                 $after = array_values(array_filter($before, static fn ($value): bool => $value !== $uid));
                 if ($type === 'patch' && $data === [$field => $after]) continue;

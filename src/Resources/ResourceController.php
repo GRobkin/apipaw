@@ -212,7 +212,7 @@ final class ResourceController
                         }
                     }
                     // Se relee y solo se borra si sigue siendo de este usuario y de este recurso.
-                    $this->firestore->deleteDocument($relatedCollection . '/' . $document['id'], null, $filters);
+                    $this->firestore->deleteDocument($relatedCollection . '/' . $document['id'], null, array_merge($filters, $matches));
                 }
             }
         }
