@@ -235,8 +235,14 @@ La clave privada fue generada localmente y esta excluida de Git; nunca debe
 subirse al repositorio ni copiarse al frontend. Su clave publica esta en
 `src/Notifications/push-public.pem` y permite a la API verificar cada llamada.
 No hay una variable de entorno nueva en Vercel. Antes de activar el cron se
-puede comprobar la ruta firmada con `?dryRun=1`, que solo cuenta candidatos y
-no envia mensajes. La recepcion real requiere abrir la app en Android/iOS,
+puede comprobar la ruta firmando `?dryRun=1`, que solo cuenta candidatos y
+no envia mensajes. El Worker firma seis líneas separadas por LF: método, ruta,
+query (pares RFC 3986 ordenados), SHA-256 hexadecimal del cuerpo exacto,
+timestamp Unix y nonce aleatorio de 16 bytes en hexadecimal (`x-pawlife-nonce`).
+Cada intento necesita un nonce nuevo. La API lo reserva en `cronNonces` antes
+de ejecutar la tarea. El cron de notificaciones limpia hasta 12 registros
+vencidos por ciclo usando `expiresAt`. Actualizar API y Worker en conjunto.
+La recepcion real requiere abrir la app en Android/iOS,
 aceptar permisos y registrar un token FCM valido. Web sigue sin VAPID.
 
 `DELETE /api/me` elimina los datos planos, los subdocumentos heredados y la

@@ -16,7 +16,6 @@ function rsaOptions(): array
 
 use PawLife\Firestore\Value;
 use PawLife\Auth\FirebaseAuthAdmin;
-use PawLife\Notifications\CronSignature;
 use PawLife\Notifications\PushDispatcher;
 use PawLife\Http\HttpException;
 use PawLife\Resources\Catalog;
@@ -152,17 +151,8 @@ check('cuenta eliminada, deshabilitada o sesion revocada no puede entrar', funct
     ]);
 });
 
-check('programador acepta solo firmas recientes y autenticas', function (): void {
-    $key = openssl_pkey_new(rsaOptions());
-    assertTrue($key !== false);
-    $public = openssl_pkey_get_details($key)['key'];
-    $now = time();
-    $timestamp = (string) $now;
-    openssl_sign("POST\n/api/internal/send-reminders\n" . $timestamp, $signature, $key, OPENSSL_ALGO_SHA256);
-    $encoded = rtrim(strtr(base64_encode($signature), '+/', '-_'), '=');
-    assertTrue(CronSignature::valid($timestamp, $encoded, $public, $now));
-    assertTrue(!CronSignature::valid($timestamp, $encoded, $public, $now + 181));
-    assertTrue(!CronSignature::valid($timestamp, $encoded . 'x', $public, $now));
+check('programador verifica la solicitud y consume la firma una sola vez', function (): void {
+    require __DIR__ . '/cron_signature_test.php';
 });
 
 check('un aviso tiene id estable por dosis y dispositivo', function (): void {

@@ -23,6 +23,7 @@ use PawLife\Resources\Catalog;
 use PawLife\Resources\CareValidator;
 use PawLife\Resources\ResourceController;
 use PawLife\Resources\Schema;
+use PawLife\Notifications\CronSignature;
 use PawLife\Notifications\ReminderRateLimiter;
 use PawLife\Support\Env;
 
@@ -57,40 +58,47 @@ try {
         ]);
     });
 
-    // Cloudflare firma cada llamada. La clave privada solo vive en el Worker;
-    // la API conserva la clave publica y las credenciales de Firebase.
-    $router->post('/api/internal/send-reminders', static function (Request $r): Response {
-        \PawLife\Notifications\CronSignature::verify($r);
+    $firestore = null;
+    $db = static function () use (&$firestore): FirestoreClient {
+        return $firestore ??= FirestoreClient::fromEnv();
+    };
+
+    // Las cuatro tareas comparten la verificación y la reserva atómica del nonce.
+    $internal = static function (callable $handler) use ($db): callable {
+        return static function (Request $r) use ($handler, $db): Response {
+            CronSignature::verify($r, $db);
+            return $handler($r, $db());
+        };
+    };
+    $router->post(CronSignature::REMINDERS_PATH, $internal(static function (Request $r, FirestoreClient $db): Response {
         $result = (new \PawLife\Notifications\PushDispatcher(
-            FirestoreClient::fromEnv(),
+            $db,
             new \PawLife\Notifications\FcmSender(),
         ))->dispatch(dryRun: $r->queryParam('dryRun') === '1');
         return Response::ok($result);
-    });
+    }));
 
     // Genera avisos de "sin paseos" (opt-in). El push lo envía send-reminders.
-    $router->post('/api/internal/inactivity-reminders', static function (Request $r): Response {
-        \PawLife\Notifications\CronSignature::verify($r, \PawLife\Notifications\CronSignature::INACTIVITY_PATH);
-        $result = (new \PawLife\Notifications\InactivityReminderService(FirestoreClient::fromEnv()))
+    $router->post(CronSignature::INACTIVITY_PATH, $internal(static function (Request $r, FirestoreClient $db): Response {
+        $result = (new \PawLife\Notifications\InactivityReminderService($db))
             ->run(dryRun: $r->queryParam('dryRun') === '1');
         return Response::ok($result);
-    });
+    }));
 
     // Avanza el envío a todos (si hay uno en curso). Presupuesto propio: no frena los recordatorios.
-    $router->post('/api/internal/process-notification-jobs', static function (Request $r): Response {
-        \PawLife\Notifications\CronSignature::verify($r, \PawLife\Notifications\CronSignature::NOTIFICATION_JOBS_PATH);
+    $router->post(CronSignature::NOTIFICATION_JOBS_PATH, $internal(static function (Request $r, FirestoreClient $db): Response {
         $result = (new \PawLife\Notifications\GlobalNotification(
-            FirestoreClient::fromEnv(),
+            $db,
             new \PawLife\Notifications\FcmSender(),
         ))->processNext();
+        $db->purgeExpiredCronNonces();
         return Response::ok($result);
-    });
+    }));
 
     // Termina borrados de cuenta pendientes: no depende de que el token del usuario siga vivo.
-    $router->post('/api/internal/delete-accounts', static function (Request $r): Response {
-        \PawLife\Notifications\CronSignature::verify($r, \PawLife\Notifications\CronSignature::DELETE_ACCOUNTS_PATH);
-        return Response::ok((new \PawLife\Privacy\AccountDeletionService(FirestoreClient::fromEnv()))->runPending(2));
-    });
+    $router->post(CronSignature::DELETE_ACCOUNTS_PATH, $internal(static function (Request $r, FirestoreClient $db): Response {
+        return Response::ok((new \PawLife\Privacy\AccountDeletionService($db))->runPending(2));
+    }));
 
     // El usuario se verifica una sola vez y solo cuando la ruta lo necesita,
     // para que /api/health siga respondiendo aunque el token sea invalido.
@@ -101,11 +109,6 @@ try {
         }
 
         return $user;
-    };
-
-    $firestore = null;
-    $db = static function () use (&$firestore): FirestoreClient {
-        return $firestore ??= FirestoreClient::fromEnv();
     };
 
     /** Envuelve un handler para que reciba el usuario ya verificado. */

@@ -21,6 +21,7 @@ final class Request
         public readonly array $query,
         public readonly array $body,
         private readonly array $headers,
+        public readonly string $rawBody = '',
     ) {
     }
 
@@ -36,13 +37,19 @@ final class Request
         // "/api/mascotas" y "/api/mascotas/" lleguen a la misma ruta.
         $path = '/' . trim($path, '/');
 
+        $internal = str_starts_with($path, '/api/internal/');
+        // PHP puede consumir multipart antes de que php://input exponga los bytes firmados.
+        if ($internal && str_starts_with(strtolower(ltrim($_SERVER['CONTENT_TYPE'] ?? '')), 'multipart/form-data')) {
+            throw new HttpException(415, 'El cron no admite formularios multipart.');
+        }
         $body = [];
+        $rawBody = '';
         if (in_array($method, ['POST', 'PUT', 'PATCH'], true)) {
             $length = $_SERVER['CONTENT_LENGTH'] ?? null;
             $stream = fopen('php://input', 'rb');
             if ($stream === false) throw HttpException::badRequest('No se pudo leer el cuerpo de la solicitud.');
             try {
-                $body = self::readJsonBody($stream, is_string($length) ? $length : null);
+                $body = self::readJsonBody($stream, is_string($length) ? $length : null, $rawBody);
             } finally {
                 fclose($stream);
             }
@@ -63,6 +70,19 @@ final class Request
             $headers['content-length'] = (string) $_SERVER['CONTENT_LENGTH'];
         }
 
+        // El cron firma y consume el mismo mapa, sin las conversiones de nombres ni
+        // el truncado de $_GET. Los parámetros repetidos son ambiguos.
+        if ($internal) {
+            $query = [];
+            foreach (explode('&', parse_url($uri, PHP_URL_QUERY) ?? '') as $pair) {
+                if ($pair === '') continue;
+                [$name, $value] = array_pad(explode('=', $pair, 2), 2, '');
+                $name = urldecode($name);
+                if (array_key_exists($name, $query)) throw HttpException::badRequest('Parámetro de cron repetido.');
+                $query[$name] = urldecode($value);
+            }
+            return new self($method, $path, $query, $body, $headers, $rawBody);
+        }
         /** @var array<string, string> $query */
         $query = array_map(static fn ($v) => is_array($v) ? (string) reset($v) : (string) $v, $_GET);
 
@@ -72,7 +92,7 @@ final class Request
     /** @param resource $stream
      *  @return array<string, mixed>
      */
-    private static function readJsonBody($stream, ?string $declaredLength): array
+    private static function readJsonBody($stream, ?string $declaredLength, ?string &$raw = null): array
     {
         if ($declaredLength !== null && ctype_digit($declaredLength) && (int) $declaredLength > self::MAX_BODY_BYTES) {
             throw new HttpException(413, 'El cuerpo de la solicitud es demasiado grande.');

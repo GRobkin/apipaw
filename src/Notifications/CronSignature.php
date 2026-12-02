@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace PawLife\Notifications;
 
+use PawLife\Firestore\FirestoreClient;
 use PawLife\Http\HttpException;
 use PawLife\Http\Request;
+use PawLife\Support\Json;
 
 final class CronSignature
 {
@@ -14,26 +16,39 @@ final class CronSignature
     public const INACTIVITY_PATH = '/api/internal/inactivity-reminders';
     public const NOTIFICATION_JOBS_PATH = '/api/internal/process-notification-jobs';
     private const PUBLIC_KEY_FILE = __DIR__ . '/push-public.pem';
+    private const WINDOW_SECONDS = 180;
 
-    public static function verify(Request $request, string $path = self::REMINDERS_PATH): void
+    /** @param callable(): FirestoreClient $db */
+    public static function verify(Request $request, callable $db, ?string $publicKey = null): void
     {
         $timestamp = $request->header('x-pawlife-timestamp');
         $signature = $request->header('x-pawlife-signature');
-        if ($timestamp === null || !ctype_digit($timestamp) || abs(time() - (int) $timestamp) > 180 || $signature === null) {
+        $nonce = $request->header('x-pawlife-nonce');
+        if ($timestamp === null || !ctype_digit($timestamp) || abs(time() - (int) $timestamp) > self::WINDOW_SECONDS
+            || $signature === null || !preg_match('/^[a-f0-9]{32}$/D', $nonce ?? '')) {
             throw HttpException::unauthorized('Firma del programador ausente o caducada.');
         }
-        $publicKey = @file_get_contents(self::PUBLIC_KEY_FILE);
-        if (!is_string($publicKey) || !self::valid($timestamp, $signature, $publicKey, time(), $path)) {
+        $pairs = [];
+        foreach ($request->query as $name => $value) $pairs[] = rawurlencode((string) $name) . '=' . rawurlencode($value);
+        sort($pairs, SORT_STRING);
+        $payload = implode("\n", [$request->method, $request->path, implode('&', $pairs),
+            hash('sha256', $request->rawBody), $timestamp, $nonce]);
+        $publicKey ??= @file_get_contents(self::PUBLIC_KEY_FILE);
+        if (!$publicKey || openssl_verify($payload, Json::base64UrlDecode($signature), $publicKey, OPENSSL_ALGO_SHA256) !== 1) {
             throw HttpException::unauthorized('Firma del programador invalida.');
         }
-    }
-
-    public static function valid(string $timestamp, string $signature, string $publicKey, int $now, string $path = self::REMINDERS_PATH): bool
-    {
-        if (!ctype_digit($timestamp) || abs($now - (int) $timestamp) > 180) return false;
-        $raw = base64_decode(strtr($signature, '-_', '+/'), true);
-        if ($raw === false || $publicKey === '') return false;
-        $payload = "POST\n" . $path . "\n" . $timestamp;
-        return openssl_verify($payload, $raw, $publicKey, OPENSSL_ALGO_SHA256) === 1;
+        try {
+            // exists=false en el commit. La limpieza deja margen para el desfase entre instancias.
+            $db()->createDocument('cronNonces', [
+                'expiresAt' => new \DateTimeImmutable('@' . ((int) $timestamp + 2 * self::WINDOW_SECONDS + 1)),
+            ], $nonce);
+        } catch (HttpException $e) {
+            if ($e->status() !== 409) throw $e;
+            throw HttpException::unauthorized('Firma del programador ya utilizada.');
+        }
+        // Si el commit se demoró hasta después de la caducidad, ya puede correr la limpieza.
+        if (time() > (int) $timestamp + self::WINDOW_SECONDS) {
+            throw HttpException::unauthorized('Firma del programador caducada.');
+        }
     }
 }

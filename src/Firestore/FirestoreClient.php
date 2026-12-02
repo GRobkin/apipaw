@@ -414,6 +414,28 @@ final class FirestoreClient implements \PawLife\Notifications\GlobalNotification
         return ['id' => $id, 'data' => $data];
     }
 
+    /** Una página por ciclo del Worker. No requiere habilitar TTL en Firestore. */
+    public function purgeExpiredCronNonces(): void
+    {
+        $page = $this->request('GET', $this->documentsUrl('cronNonces', ['orderBy' => 'expiresAt asc', 'pageSize' => '12']));
+        $now = new \DateTimeImmutable();
+        $deletes = [];
+        foreach ($page['documents'] ?? [] as $doc) {
+            $expires = Value::decode($doc['fields']['expiresAt'] ?? []);
+            if (!$expires instanceof \DateTimeImmutable || $expires > $now) continue;
+            $id = self::idFromName($doc['name']);
+            $deletes[] = ['type' => 'delete', 'path' => 'cronNonces/' . $id, 'updateTime' => $doc['updateTime']];
+        }
+        if ($deletes === []) return;
+        try {
+            // Solo versiones vencidas leídas de esta colección de sistema.
+            $this->rawCommit($deletes);
+        } catch (HttpException $e) {
+            if ($e->status() !== 409) throw $e;
+            // Otra ejecución limpió o cambió la página; el próximo ciclo continúa.
+        }
+    }
+
     /**
      * Actualiza solo los campos indicados (merge). Sin updateMask, Firestore
      * borraria todo lo que no venga en el cuerpo, que no es lo que se espera

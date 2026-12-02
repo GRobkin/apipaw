@@ -34,6 +34,8 @@ final class AccountLifecycle
                 if (isset($data['userId']) && $data['userId'] !== $uid) throw HttpException::forbidden('No se puede cambiar el propietario.');
             } elseif (in_array($path, ['system/push-dispatch', 'system/cron-inactividad'], true)) {
                 continue;
+            } elseif ($operation['type'] === 'create' && preg_match('#^cronNonces/[a-f0-9]{32}$#D', $path)) {
+                continue;
             } elseif ($parts[0] === 'system') {
                 $uid = $old['data']['userId'] ?? $data['userId'] ?? null;
                 if (!is_string($uid) || !in_array($path, [ReminderRateLimiter::documentPath($uid), ReminderRateLimiter::documentPath('admin-notification:' . $uid)], true)) {

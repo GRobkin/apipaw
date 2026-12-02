@@ -153,19 +153,4 @@ delCheck($stats['completadas'] === 0 && $stats['pendientes'] >= 1, 'El borrado c
 delCheck(count($stats['errores']) === 1 && str_contains($stats['errores'][0], 'RuntimeException') && str_contains($stats['errores'][0], 'Permiso denegado'), 'Debia informar el motivo del fallo');
 delCheck(strlen($stats['errores'][0]) <= 200, 'El motivo debe quedar acotado');
 
-// 9. La firma del programador va atada a la ruta: la de recordatorios no sirve para borrar cuentas.
-$options = ['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA];
-$cnf = dirname(PHP_BINARY) . '/extras/ssl/openssl.cnf';
-if (getenv('OPENSSL_CONF') === false && is_file($cnf)) $options['config'] = $cnf;
-$key = openssl_pkey_new($options); delCheck($key !== false, 'openssl no genero la clave');
-$public = openssl_pkey_get_details($key)['key']; $stamp = (string) time();
-openssl_sign("POST\n/api/internal/send-reminders\n$stamp", $raw, $key, OPENSSL_ALGO_SHA256);
-$signature = rtrim(strtr(base64_encode($raw), '+/', '-_'), '=');
-delCheck(\PawLife\Notifications\CronSignature::valid($stamp, $signature, $public, time()), 'La firma de recordatorios debia valer en su ruta');
-delCheck(!\PawLife\Notifications\CronSignature::valid($stamp, $signature, $public, time(), \PawLife\Notifications\CronSignature::DELETE_ACCOUNTS_PATH), 'La firma de recordatorios no debe valer para borrar cuentas');
-openssl_sign("POST\n/api/internal/delete-accounts\n$stamp", $raw, $key, OPENSSL_ALGO_SHA256);
-$signature = rtrim(strtr(base64_encode($raw), '+/', '-_'), '=');
-delCheck(\PawLife\Notifications\CronSignature::valid($stamp, $signature, $public, time(), \PawLife\Notifications\CronSignature::DELETE_ACCOUNTS_PATH), 'La firma de borrado debia valer en su ruta');
-delCheck(!\PawLife\Notifications\CronSignature::valid($stamp, $signature, $public, time()), 'La firma de borrado no debe valer para recordatorios');
-
 echo "TODO OK: borrado reanudable, bloqueo de escrituras, aislamiento entre cuentas, arbol antiguo, rol, Auth reintentable, suscripciones y lease\n";
