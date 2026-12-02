@@ -93,7 +93,7 @@ Variables de entorno (ver `.env.example`):
 | --- | --- |
 | `FIREBASE_PROJECT_ID` | Proyecto de Firebase. Se usa para verificar el `aud` del token y para construir las URLs de Firestore. |
 | `FIREBASE_SERVICE_ACCOUNT` | JSON de la service account, o ese mismo JSON en base64. |
-| `ALLOWED_ORIGINS` | Origenes permitidos por CORS, separados por coma. `*` por defecto. Solo importa en Flutter Web. |
+| `ALLOWED_ORIGINS` | Origenes permitidos por CORS, separados por coma. Por defecto solo `https://apipaw.vercel.app` (el panel). `*` hay que pedirlo explicito. Solo importa para clientes web en otro dominio. |
 
 La service account se saca en la consola de Firebase, en **Configuracion del
 proyecto > Cuentas de servicio > Generar nueva clave privada**.

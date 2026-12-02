@@ -65,9 +65,13 @@ final class Response
      * Android/iOS no hay preflight. Se deja configurado igualmente porque
      * depurar un fallo de CORS desde cero cuesta mas que dejarlo puesto.
      */
+    public const DEFAULT_ORIGIN = 'https://apipaw.vercel.app';
+
     public static function sendCorsHeaders(?string $origin = null): void
     {
-        $allowed = Env::get('ALLOWED_ORIGINS', '*') ?? '*';
+        // Sin variable configurada solo se permite el propio dominio de la API (el panel vive ahi).
+        // '*' solo si se pide explicitamente con ALLOWED_ORIGINS=*.
+        $allowed = Env::get('ALLOWED_ORIGINS', self::DEFAULT_ORIGIN) ?? self::DEFAULT_ORIGIN;
 
         if ($allowed === '*') {
             header('Access-Control-Allow-Origin: *');
